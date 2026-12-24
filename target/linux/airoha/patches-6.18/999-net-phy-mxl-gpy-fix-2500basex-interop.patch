@@ -1,0 +1,84 @@
+--- a/drivers/net/phy/mxl-gpy.c
++++ b/drivers/net/phy/mxl-gpy.c
+@@ -99,6 +99,7 @@
+ #define VSPEC1_SGMII_CTRL	0x08
+ #define VSPEC1_SGMII_CTRL_ANEN	BIT(12)		/* Aneg enable */
+ #define VSPEC1_SGMII_CTRL_ANRS	BIT(9)		/* Restart Aneg */
++#define VSPEC1_SGMII_CTRL_FIXED2G5 BIT(5)	/* Keep PHY-side SGMII at 2.5G */
+ #define VSPEC1_SGMII_ANEN_ANRS	(VSPEC1_SGMII_CTRL_ANEN | \
+ 				 VSPEC1_SGMII_CTRL_ANRS)
+ 
+@@ -131,6 +132,7 @@
+ 	u8 fw_major;
+ 	u8 fw_minor;
+ 	u32 wolopts;
++	bool fixed_2g5;
+ 
+ 	/* It takes 3 seconds to fully switch out of loopback mode before
+ 	 * it can safely re-enter loopback mode. Record the time when
+@@ -295,9 +297,23 @@
+ 
+ static int gpy21x_config_init(struct phy_device *phydev)
+ {
++	struct gpy_priv *priv = phydev->priv;
++	int ret;
++
+ 	__set_bit(PHY_INTERFACE_MODE_2500BASEX, phydev->possible_interfaces);
+ 	__set_bit(PHY_INTERFACE_MODE_SGMII, phydev->possible_interfaces);
+ 
++	/* MAC PCS wired at 2500base-x must not be desynced by PHY-side
++	 * SGMII rate adaptation to 1G/100M/10M (GPY211 datasheet 3.4.4).
++	 */
++	if (priv && priv->fixed_2g5) {
++		ret = phy_set_bits_mmd(phydev, MDIO_MMD_VEND1,
++				       VSPEC1_SGMII_CTRL,
++				       VSPEC1_SGMII_CTRL_FIXED2G5);
++		if (ret)
++			return ret;
++	}
++
+ 	return gpy_config_init(phydev);
+ }
+ 
+@@ -320,6 +336,10 @@
+ 	phydev->priv = priv;
+ 	mutex_init(&priv->mbox_lock);
+ 
++	priv->fixed_2g5 = device_property_present(dev,
++						  "maxlinear,fixed-2g5-sgmii") ||
++			  phydev->interface == PHY_INTERFACE_MODE_2500BASEX;
++
+ 	if (!device_property_present(dev, "maxlinear,use-broken-interrupts"))
+ 		phydev->dev_flags |= PHY_F_NO_IRQ;
+ 
+@@ -535,6 +555,7 @@
+ 
+ static int gpy_update_interface(struct phy_device *phydev)
+ {
++	struct gpy_priv *priv = phydev->priv;
+ 	int ret;
+ 
+ 	/* Interface mode is fixed for USXGMII and integrated PHY */
+@@ -542,6 +563,22 @@
+ 	    phydev->interface == PHY_INTERFACE_MODE_INTERNAL)
+ 		return 0;
+ 
++	/* With PHY-side SGMII fixed at 2.5G, keep the 2500base-x interface
++	 * and never switch to SGMII / toggle SGMII ANEG on 1G link partner.
++	 */
++	if (phydev->interface == PHY_INTERFACE_MODE_2500BASEX ||
++	    (priv && priv->fixed_2g5)) {
++		if (priv && !priv->fixed_2g5) {
++			ret = phy_set_bits_mmd(phydev, MDIO_MMD_VEND1,
++					       VSPEC1_SGMII_CTRL,
++					       VSPEC1_SGMII_CTRL_FIXED2G5);
++			if (ret)
++				return ret;
++			priv->fixed_2g5 = true;
++		}
++		return 0;
++	}
++
+ 	/* Automatically switch SERDES interface between SGMII and 2500-BaseX
+ 	 * according to speed. Disable ANEG in 2500-BaseX mode.
+ 	 */
