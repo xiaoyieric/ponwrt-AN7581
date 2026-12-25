@@ -8,10 +8,11 @@
  #define VSPEC1_SGMII_ANEN_ANRS	(VSPEC1_SGMII_CTRL_ANEN | \
  				 VSPEC1_SGMII_CTRL_ANRS)
  
-@@ -131,6 +132,7 @@
+@@ -131,7 +132,8 @@
  	u8 fw_major;
  	u8 fw_minor;
  	u32 wolopts;
+ 	u64 rx_errors;
 +	bool fixed_2g5;
  
  	/* It takes 3 seconds to fully switch out of loopback mode before
